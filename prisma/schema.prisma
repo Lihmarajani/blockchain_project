@@ -1,0 +1,271 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id           String             @id @default(cuid())
+  name         String
+  email        String             @unique
+  address      String?            @db.Text
+  contactNo    String?
+  website      String?
+  status       OrganizationStatus @default(PENDING)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+  certificates Certificate[]
+  events       Event[]
+  requests     GoodMoralRequest[]
+  users        User[]
+
+  @@index([status])
+}
+
+model User {
+  id                         String             @id @default(cuid())
+  fullName                   String
+  email                      String             @unique
+  passwordHash               String
+  role                       UserRole
+  status                     UserStatus         @default(ACTIVE)
+  organizationId             String?
+  createdAt                  DateTime           @default(now())
+  updatedAt                  DateTime           @updatedAt
+  heldCertificates           Certificate[]      @relation("CertificateHolder")
+  issuedCertificates         Certificate[]      @relation("CertificateIssuer")
+  createdEvents              Event[]            @relation("EventCreator")
+  confirmedAttendances       EventAttendance[]  @relation("AttendanceConfirmer")
+  eventAttendances           EventAttendance[]
+  requestedGoodMoralRequests GoodMoralRequest[] @relation("RequestHolder")
+  reviewedGoodMoralRequests  GoodMoralRequest[] @relation("RequestReviewer")
+  sessions                   Session[]
+  activationTokens           AccountActivationToken[]
+  organization               Organization?      @relation(fields: [organizationId], references: [id])
+  verificationLogs           VerificationLog[]  @relation("VerificationUser")
+
+  @@index([organizationId])
+  @@index([role])
+  @@index([status])
+}
+
+model GoodMoralRequest {
+  id             String        @id @default(cuid())
+  requestNumber  String        @unique
+  purpose        String        @db.Text
+  status         RequestStatus @default(PENDING)
+  holderId       String
+  organizationId String
+  reviewedById   String?
+  reviewedAt     DateTime?
+  remarks        String?       @db.Text
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  certificate    Certificate?
+  holder         User          @relation("RequestHolder", fields: [holderId], references: [id])
+  organization   Organization  @relation(fields: [organizationId], references: [id])
+  reviewedBy     User?         @relation("RequestReviewer", fields: [reviewedById], references: [id])
+
+  @@index([holderId])
+  @@index([organizationId])
+  @@index([status])
+  @@index([reviewedById], map: "GoodMoralRequest_reviewedById_fkey")
+}
+
+model Event {
+  id             String            @id @default(cuid())
+  title          String
+  description    String?           @db.Text
+  venue          String
+  startsAt       DateTime
+  endsAt         DateTime?
+  status         EventStatus       @default(DRAFT)
+  organizationId String
+  createdById    String
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  createdBy      User              @relation("EventCreator", fields: [createdById], references: [id])
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  attendances    EventAttendance[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([startsAt])
+  @@index([createdById], map: "Event_createdById_fkey")
+}
+
+model EventAttendance {
+  id            String           @id @default(cuid())
+  status        AttendanceStatus @default(REGISTERED)
+  eventId       String
+  holderId      String
+  confirmedById String?
+  confirmedAt   DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  certificate   Certificate?
+  confirmedBy   User?            @relation("AttendanceConfirmer", fields: [confirmedById], references: [id])
+  event         Event            @relation(fields: [eventId], references: [id])
+  holder        User             @relation(fields: [holderId], references: [id])
+
+  @@unique([eventId, holderId])
+  @@index([holderId])
+  @@index([status])
+  @@index([confirmedById], map: "EventAttendance_confirmedById_fkey")
+}
+
+model Certificate {
+  id                 String             @id @default(cuid())
+  certificateNumber  String             @unique
+  type               CertificateType
+  status             CertificateStatus  @default(ACTIVE)
+  verificationCode   String             @unique
+  certificateHash    String             @unique @db.Char(64)
+  pdfUrl             String?            @db.Text
+  qrCodeData         String?            @db.Text
+  issuedAt           DateTime           @default(now())
+  revokedAt          DateTime?
+  revokedReason      String?            @db.Text
+  holderId           String
+  issuerId           String
+  organizationId     String
+  goodMoralRequestId String?            @unique
+  attendanceId       String?            @unique
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  blockchainRecords  BlockchainRecord[]
+  attendance         EventAttendance?   @relation(fields: [attendanceId], references: [id], onDelete: Restrict)
+  goodMoralRequest   GoodMoralRequest?  @relation(fields: [goodMoralRequestId], references: [id], onDelete: Restrict)
+  holder             User               @relation("CertificateHolder", fields: [holderId], references: [id])
+  issuer             User               @relation("CertificateIssuer", fields: [issuerId], references: [id])
+  organization       Organization       @relation(fields: [organizationId], references: [id])
+  verificationLogs   VerificationLog[]
+
+  @@index([holderId])
+  @@index([issuerId])
+  @@index([organizationId])
+  @@index([type])
+  @@index([status])
+}
+
+model BlockchainRecord {
+  id              String           @id @default(cuid())
+  certificateId   String
+  action          BlockchainAction
+  certificateHash String           @db.Char(64)
+  networkName     String
+  chainId         String?
+  contractAddress String?
+  transactionHash String           @unique
+  blockNumber     BigInt?
+  createdAt       DateTime         @default(now())
+  certificate     Certificate      @relation(fields: [certificateId], references: [id])
+
+  @@index([certificateId])
+  @@index([action])
+}
+
+model VerificationLog {
+  id                 String             @id @default(cuid())
+  searchedIdentifier String
+  result             VerificationResult
+  certificateId      String?
+  verifiedById       String?
+  verifiedAt         DateTime           @default(now())
+  certificate        Certificate?       @relation(fields: [certificateId], references: [id])
+  verifiedBy         User?              @relation("VerificationUser", fields: [verifiedById], references: [id])
+
+  @@index([certificateId])
+  @@index([result])
+  @@index([verifiedAt])
+  @@index([verifiedById], map: "VerificationLog_verifiedById_fkey")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique @db.Char(64)
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AccountActivationToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique @db.Char(64)
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+enum UserRole {
+  PLATFORM_ADMIN
+  ORGANIZATION_ADMIN
+  ISSUING_OFFICER
+  CERTIFICATE_HOLDER
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum OrganizationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+  COMPLETED
+  CANCELLED
+}
+
+enum AttendanceStatus {
+  REGISTERED
+  PRESENT
+  ABSENT
+}
+
+enum CertificateType {
+  GOOD_MORAL
+  EVENT_PARTICIPATION
+}
+
+enum CertificateStatus {
+  ACTIVE
+  REVOKED
+}
+
+enum BlockchainAction {
+  ISSUED
+  REVOKED
+}
+
+enum VerificationResult {
+  VALID
+  REVOKED
+  INVALID
+}
